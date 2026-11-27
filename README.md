@@ -1,6 +1,6 @@
 # KAROS
 
-**KAROS** (**Kar**tik + **OS**) is a native Windows desktop wallpaper environment (`C#` / `.NET 10` / `WebView2`) that renders behind desktop icons with retro Windows 7/XP square widgets and an interactive command terminal.
+**KAROS**  is a native Windows desktop wallpaper environment (`C#` / `.NET 10` / `WebView2`) that renders behind desktop icons with retro Windows 7/XP square widgets and an interactive command terminal.
 
 ## Features
 
