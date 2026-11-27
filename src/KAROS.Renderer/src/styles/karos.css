@@ -1,0 +1,309 @@
+:root {
+  --desktop-bg: #0000AA;
+  --desktop-fg: #FFFFFF;
+  --panel-bg: #F2F5F9;
+  --panel-fg: #111827;
+  --border-color: #7A96B8;
+  --accent-color: #AA0000;
+  --inset-left: 28px;
+  --inset-top: 28px;
+  --panel-gap: 8px;
+  --top-cell-width: 248px;
+  --top-row-height: 212px;
+  --todo-height: 248px;
+}
+
+* {
+  box-sizing: border-box;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--desktop-bg);
+  color: var(--desktop-fg);
+  font-family: Consolas, "Lucida Console", "Courier New", monospace;
+  user-select: none;
+}
+
+.wallpaper-stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  background-color: var(--desktop-bg);
+  transition: filter 100ms linear;
+}
+
+.wallpaper-stage.blurred {
+  filter: blur(6px);
+}
+
+.wallpaper-image {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  display: none;
+}
+
+.effects-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  display: none;
+}
+
+.widget-grid {
+  position: absolute;
+  left: var(--inset-left);
+  top: var(--inset-top);
+  display: grid;
+  grid-template-columns: var(--top-cell-width) var(--top-cell-width);
+  grid-template-rows: var(--top-row-height) var(--todo-height);
+  gap: var(--panel-gap);
+  max-width: calc(100vw - var(--inset-left) * 2);
+}
+
+/* Windows 7 / XP Classic 3D beveled edge border without title bars */
+.win-panel {
+  display: flex;
+  flex-direction: column;
+  background-color: var(--panel-bg);
+  color: var(--panel-fg);
+  border: 2px solid;
+  border-top-color: #FFFFFF;
+  border-left-color: #FFFFFF;
+  border-right-color: #364B66;
+  border-bottom-color: #364B66;
+  outline: 2px solid var(--border-color);
+  outline-offset: -4px;
+  padding: 12px;
+  overflow: hidden;
+}
+
+.clock-panel {
+  align-items: center;
+  justify-content: center;
+}
+
+.clock-display {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 5px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.clock-digits {
+  font-size: clamp(38px, 3.6vw, 56px);
+  letter-spacing: 2px;
+}
+
+.clock-ampm {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.6px;
+  opacity: 0.8;
+}
+
+.calendar-panel {
+  justify-content: space-between;
+  padding: 10px 11px;
+}
+
+.calendar-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 5px;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.cal-month-title {
+  font-family: "Segoe UI", Tahoma, sans-serif;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.cal-month-title.easter-flash {
+  color: var(--accent-color);
+  letter-spacing: 0.8px;
+}
+
+.win-btn {
+  background-color: #E7EEF7;
+  color: #111827;
+  border: 1px solid;
+  border-top-color: #FFFFFF;
+  border-left-color: #FFFFFF;
+  border-right-color: #6B82A0;
+  border-bottom-color: #6B82A0;
+  font-family: "Segoe UI", Tahoma, sans-serif;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 0 6px;
+  height: 18px;
+  line-height: 15px;
+}
+
+.win-btn:hover {
+  background-color: #F4F8FD;
+  border-color: #4D74A6;
+}
+
+.win-btn:active {
+  background-color: #C9DAEE;
+  border-top-color: #6B82A0;
+  border-left-color: #6B82A0;
+  border-right-color: #FFFFFF;
+  border-bottom-color: #FFFFFF;
+}
+
+.cal-weekdays,
+.cal-days {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 2px;
+  text-align: center;
+}
+
+.cal-weekday {
+  font-family: "Segoe UI", Tahoma, sans-serif;
+  font-size: 10.5px;
+  font-weight: 700;
+  opacity: 0.78;
+  padding: 2px 0;
+}
+
+.cal-day {
+  font-size: 12px;
+  padding: 2px 0;
+  line-height: 1.28;
+}
+
+.cal-day.empty {
+  visibility: hidden;
+}
+
+.cal-day.today {
+  background-color: var(--accent-color);
+  color: #FFFFFF;
+  font-weight: 700;
+  outline: 1px solid #111827;
+  outline-offset: -1px;
+}
+
+.todo-panel {
+  grid-column: 1 / span 2;
+  padding: 10px 12px;
+}
+
+.todo-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 6px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.todo-title {
+  font-family: "Segoe UI", Tahoma, sans-serif;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.9px;
+}
+
+.todo-inline-host {
+  width: 100%;
+  height: 0;
+}
+
+.todo-list {
+  flex: 1;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.todo-list::-webkit-scrollbar {
+  width: 14px;
+}
+
+.todo-list::-webkit-scrollbar-track {
+  background: #E2E7EE;
+  border-left: 1px solid var(--border-color);
+}
+
+.todo-list::-webkit-scrollbar-thumb {
+  background: #C9D7E8;
+  border: 1px solid;
+  border-top-color: #FFFFFF;
+  border-left-color: #FFFFFF;
+  border-right-color: #5C7494;
+  border-bottom-color: #5C7494;
+}
+
+.todo-empty {
+  font-size: 12px;
+  opacity: 0.72;
+  padding: 10px 4px;
+}
+
+.todo-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 4px;
+  border-bottom: 1px solid rgba(122, 150, 184, 0.35);
+  font-size: 13px;
+}
+
+.todo-circle-btn {
+  width: 15px;
+  height: 15px;
+  min-width: 15px;
+  border-radius: 50% !important;
+  border: 2px solid var(--panel-fg);
+  background: transparent;
+  cursor: pointer;
+  padding: 0;
+}
+
+.todo-circle-btn:hover {
+  background-color: var(--accent-color);
+  border-color: var(--accent-color);
+}
+
+.todo-item-text {
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.todo-item-actions {
+  display: flex;
+  gap: 4px;
+  opacity: 0.72;
+}
+
+.todo-item:hover .todo-item-actions {
+  opacity: 1;
+}
+
+.todo-mini-btn {
+  padding: 0 6px;
+  font-size: 10.5px;
+  height: 18px;
+}

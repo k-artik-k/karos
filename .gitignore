@@ -1,0 +1,24 @@
+# .NET / Visual Studio
+bin/
+obj/
+.vs/
+*.user
+*.suo
+*.cache
+TestResults/
+
+# Node / TypeScript Renderer
+node_modules/
+src/KAROS.Renderer/dist/
+npm-debug.log*
+
+# KAROS Release & Publish Artifacts
+publish/
+release/
+*.zip
+
+# OS & Editors
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/

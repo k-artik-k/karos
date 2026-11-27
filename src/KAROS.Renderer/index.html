@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' https://karos.local https://karos-assets.local; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' https://karos-assets.local data:; font-src 'self'; connect-src 'none'; object-src 'none';" />
+  <title>KAROS Desktop Renderer</title>
+  <link rel="stylesheet" href="karos.css" />
+</head>
+<body>
+  <div id="wallpaper-stage" class="wallpaper-stage">
+    <div id="wallpaper-image" class="wallpaper-image" aria-hidden="true"></div>
+
+    <main id="widget-grid" class="widget-grid">
+      <section id="clock-widget" class="win-panel clock-panel" aria-label="Clock">
+        <div id="clock-display" class="clock-display">--:--</div>
+      </section>
+
+      <section id="calendar-widget" class="win-panel calendar-panel" aria-label="Calendar">
+        <div class="calendar-header">
+          <button id="cal-prev" class="win-btn cal-nav-btn" type="button" title="Previous Month">&lt;</button>
+          <span id="cal-month-title" class="cal-month-title" title="Current month">--- ----</span>
+          <button id="cal-next" class="win-btn cal-nav-btn" type="button" title="Next Month">&gt;</button>
+        </div>
+        <div id="cal-weekdays" class="cal-weekdays"></div>
+        <div id="cal-days" class="cal-days"></div>
+      </section>
+
+      <section id="todo-widget" class="win-panel todo-panel" aria-label="To-do list">
+        <div class="todo-header">
+          <span class="todo-title">TO-DO</span>
+          <button id="todo-add-btn" class="win-btn todo-add-btn" type="button" title="Add Task">+</button>
+        </div>
+        <div id="todo-inline-host" class="todo-inline-host"></div>
+        <div id="todo-list" class="todo-list"></div>
+      </section>
+    </main>
+  </div>
+  <script src="app.js"></script>
+</body>
+</html>
