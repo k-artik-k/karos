@@ -12,7 +12,7 @@ public sealed class TrayController : IDisposable
     private readonly Icon _icon;
 
     public TrayController(
-        KarosRuntimeController _,
+        KarosRuntimeController controller,
         Action openTerminal,
         Action openSettings,
         Action reattachDesktop,
@@ -23,6 +23,15 @@ public sealed class TrayController : IDisposable
         var menu = new ContextMenuStrip();
         menu.Items.Add("Open Terminal (Ctrl+Space)", null, (_, _) => openTerminal());
         menu.Items.Add("Settings...", null, (_, _) => openSettings());
+        var toggleWidgetsItem = new ToolStripMenuItem("Show Desktop Widgets")
+        {
+            CheckOnClick = false
+        };
+        toggleWidgetsItem.Click += (_, _) =>
+            controller.UpdateSettings(s => s.Widgets.ShowWidgets = !s.Widgets.ShowWidgets);
+        menu.Opening += (_, _) =>
+            toggleWidgetsItem.Checked = controller.Settings.Widgets.ShowWidgets;
+        menu.Items.Add(toggleWidgetsItem);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Reattach Wallpaper Behind Icons", null, (_, _) => reattachDesktop());
         menu.Items.Add(new ToolStripSeparator());

@@ -22,6 +22,17 @@ public sealed record CommandExecutionResult(
 
 public sealed record InstalledAppEntry(string Name, string LaunchTarget);
 
+public enum SystemPowerAction
+{
+    Lock,
+    Sleep,
+    Hibernate,
+    Shutdown,
+    Restart,
+    SignOut,
+    CancelShutdown
+}
+
 public interface IShellActions
 {
     void OpenFolderInExplorer(string directoryPath);
@@ -29,6 +40,7 @@ public interface IShellActions
     void OpenCalculator();
     bool TryLaunchApp(string queryOrTarget, out string launchedName, out string errorMessage);
     IReadOnlyList<InstalledAppEntry> GetInstalledApps();
+    bool TryExecutePowerAction(SystemPowerAction action, int delaySeconds, out string message, out string errorMessage);
 }
 
 public interface ICommandEnvironment

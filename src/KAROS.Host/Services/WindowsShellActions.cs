@@ -1,18 +1,27 @@
 using System.Diagnostics;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using KAROS.Core.Commands;
+using KAROS.Host.Win32;
 using Microsoft.Win32;
 
 namespace KAROS.Host.Services;
 
 /// <summary>
-/// Safe Windows shell actions including Start Menu, App Paths, and shell:AppsFolder app resolution.
+/// Safe Windows shell actions including Start Menu, App Paths, shell:AppsFolder app resolution,
+/// and explicit workstation power/session commands.
 /// </summary>
 public sealed class WindowsShellActions : IShellActions
 {
     private readonly Lock _cacheLock = new();
+    private readonly Action? _beforeSystemExit;
     private List<InstalledAppEntry>? _cachedApps;
     private DateTimeOffset _cacheTimeUtc;
+
+    public WindowsShellActions(Action? beforeSystemExit = null)
+    {
+        _beforeSystemExit = beforeSystemExit;
+    }
 
     public void OpenFolderInExplorer(string directoryPath)
     {
@@ -42,6 +51,162 @@ public sealed class WindowsShellActions : IShellActions
             FileName = "calc.exe",
             UseShellExecute = true
         });
+    }
+
+    public bool TryExecutePowerAction(SystemPowerAction action, int delaySeconds, out string message, out string errorMessage)
+    {
+        message = string.Empty;
+        errorMessage = string.Empty;
+
+        try
+        {
+            switch (action)
+            {
+                case SystemPowerAction.Lock:
+                    ScheduleUiAction(() =>
+                    {
+                        if (!NativeMethods.LockWorkStation())
+                        {
+                            Trace.WriteLine($"LockWorkStation failed: {Marshal.GetLastWin32Error()}");
+                        }
+                    });
+                    message = "locking workstation...";
+                    return true;
+
+                case SystemPowerAction.Sleep:
+                    if (!NativeMethods.IsPwrSuspendAllowed())
+                    {
+                        errorMessage = "sleep is not supported or is disabled on this PC";
+                        return false;
+                    }
+                    ScheduleUiAction(() => Application.SetSuspendState(PowerState.Suspend, force: false, disableWakeEvent: false));
+                    message = "putting PC to sleep...";
+                    return true;
+
+                case SystemPowerAction.Hibernate:
+                    if (!NativeMethods.IsPwrHibernateAllowed())
+                    {
+                        errorMessage = "hibernation is not enabled on this PC";
+                        return false;
+                    }
+                    ScheduleUiAction(() => Application.SetSuspendState(PowerState.Hibernate, force: false, disableWakeEvent: false));
+                    message = "hibernating PC...";
+                    return true;
+
+                case SystemPowerAction.Shutdown:
+                    return RunShutdownUtility(
+                        $"/s /t {delaySeconds}",
+                        restoreBeforeRun: delaySeconds == 0,
+                        successMessage: delaySeconds == 0
+                            ? "shutting down Windows..."
+                            : $"shutting down in {delaySeconds}s (run 'shutdown cancel' to abort)",
+                        out message,
+                        out errorMessage);
+
+                case SystemPowerAction.Restart:
+                    return RunShutdownUtility(
+                        $"/r /t {delaySeconds}",
+                        restoreBeforeRun: delaySeconds == 0,
+                        successMessage: delaySeconds == 0
+                            ? "restarting Windows..."
+                            : $"restarting in {delaySeconds}s (run 'restart cancel' to abort)",
+                        out message,
+                        out errorMessage);
+
+                case SystemPowerAction.SignOut:
+                    return RunShutdownUtility(
+                        "/l",
+                        restoreBeforeRun: true,
+                        successMessage: "signing out of Windows...",
+                        out message,
+                        out errorMessage);
+
+                case SystemPowerAction.CancelShutdown:
+                    return RunShutdownUtility(
+                        "/a",
+                        restoreBeforeRun: false,
+                        successMessage: "scheduled shutdown/restart cancelled",
+                        out message,
+                        out errorMessage);
+
+                default:
+                    errorMessage = $"unsupported power action '{action}'";
+                    return false;
+            }
+        }
+        catch (Exception ex)
+        {
+            errorMessage = $"power command failed: {ex.Message}";
+            return false;
+        }
+    }
+
+    private bool RunShutdownUtility(
+        string arguments,
+        bool restoreBeforeRun,
+        string successMessage,
+        out string message,
+        out string errorMessage)
+    {
+        message = string.Empty;
+        errorMessage = string.Empty;
+
+        if (restoreBeforeRun)
+        {
+            _beforeSystemExit?.Invoke();
+        }
+
+        var exePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "shutdown.exe");
+        using var proc = Process.Start(new ProcessStartInfo
+        {
+            FileName = File.Exists(exePath) ? exePath : "shutdown.exe",
+            Arguments = arguments,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
+        });
+
+        if (proc is null)
+        {
+            errorMessage = "could not start shutdown.exe";
+            return false;
+        }
+
+        proc.WaitForExit(3000);
+        if (!proc.HasExited || proc.ExitCode == 0)
+        {
+            message = successMessage;
+            return true;
+        }
+
+        var detail = proc.StandardError.ReadToEnd().Trim();
+        if (string.IsNullOrEmpty(detail))
+        {
+            detail = proc.StandardOutput.ReadToEnd().Trim();
+        }
+        errorMessage = proc.ExitCode == 1116
+            ? "no scheduled shutdown or restart to cancel"
+            : string.IsNullOrEmpty(detail) ? $"shutdown.exe exited with code {proc.ExitCode}" : detail;
+        return false;
+    }
+
+    private static void ScheduleUiAction(Action callback)
+    {
+        if (SynchronizationContext.Current is null)
+        {
+            callback();
+            return;
+        }
+
+        var timer = new System.Windows.Forms.Timer { Interval = 120 };
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            timer.Dispose();
+            callback();
+        };
+        timer.Start();
     }
 
     public IReadOnlyList<InstalledAppEntry> GetInstalledApps()

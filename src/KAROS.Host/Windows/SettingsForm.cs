@@ -402,6 +402,25 @@ public sealed class SettingsForm : Form
         var a = _controller.Settings.Appearance;
         var w = _controller.Settings.Widgets;
 
+        var showMaster = AddCheckRow(grid, "Show desktop widgets on wallpaper", w.ShowWidgets, val =>
+            _controller.UpdateSettings(cfg => cfg.Widgets.ShowWidgets = val));
+        var showClock = AddCheckRow(grid, "Show Clock widget", w.ShowClock, val =>
+            _controller.UpdateSettings(cfg => cfg.Widgets.ShowClock = val), indent: 18);
+        var showCalendar = AddCheckRow(grid, "Show Calendar widget", w.ShowCalendar, val =>
+            _controller.UpdateSettings(cfg => cfg.Widgets.ShowCalendar = val), indent: 18);
+        var showTodo = AddCheckRow(grid, "Show To-do list widget", w.ShowTodo, val =>
+            _controller.UpdateSettings(cfg => cfg.Widgets.ShowTodo = val), indent: 18);
+
+        void SyncChildWidgetToggleState()
+        {
+            bool enabled = showMaster.Checked;
+            showClock.Enabled = enabled;
+            showCalendar.Enabled = enabled;
+            showTodo.Enabled = enabled;
+        }
+        SyncChildWidgetToggleState();
+        showMaster.CheckedChanged += (_, _) => SyncChildWidgetToggleState();
+
         AddColorRow(grid, "Panel Background", a.PanelBackground, allowAuto: false, val =>
             _controller.UpdateSettings(cfg => cfg.Appearance.PanelBackground = val));
         AddColorRow(grid, "Panel Text Color", a.PanelForeground, allowAuto: true, val =>
@@ -676,17 +695,18 @@ public sealed class SettingsForm : Form
         grid.SetColumnSpan(ctrl, 2);
     }
 
-    private static void AddCheckRow(TableLayoutPanel grid, string label, bool initial, Action<bool> onChanged)
+    private static CheckBox AddCheckRow(TableLayoutPanel grid, string label, bool initial, Action<bool> onChanged, int indent = 0)
     {
         var cb = new CheckBox
         {
             Text = label,
             Checked = initial,
             AutoSize = true,
-            Margin = new Padding(0, 4, 0, 6)
+            Margin = new Padding(indent, 4, 0, 6)
         };
         cb.CheckedChanged += (_, _) => onChanged(cb.Checked);
         AddFullSpanControl(grid, cb);
+        return cb;
     }
 
     private static void AddNumericRow(TableLayoutPanel grid, string label, int initial, int min, int max, Action<int> onChanged)

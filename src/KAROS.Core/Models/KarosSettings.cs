@@ -46,6 +46,10 @@ public sealed class AppearanceSettings
 
 public sealed class WidgetSettings
 {
+    public bool ShowWidgets { get; set; } = true;
+    public bool ShowClock { get; set; } = true;
+    public bool ShowCalendar { get; set; } = true;
+    public bool ShowTodo { get; set; } = true;
     public int InsetLeft { get; set; } = 28;
     public int InsetTop { get; set; } = 28;
     public int Gap { get; set; } = 8;

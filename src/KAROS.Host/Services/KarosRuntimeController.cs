@@ -211,6 +211,10 @@ public sealed class KarosRuntimeController : IDisposable
                 },
                 widgets = new
                 {
+                    Settings.Widgets.ShowWidgets,
+                    Settings.Widgets.ShowClock,
+                    Settings.Widgets.ShowCalendar,
+                    Settings.Widgets.ShowTodo,
                     Settings.Widgets.InsetLeft,
                     Settings.Widgets.InsetTop,
                     Settings.Widgets.Gap,

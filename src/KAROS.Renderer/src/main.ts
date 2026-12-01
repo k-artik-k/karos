@@ -57,12 +57,18 @@ const todo = new TodoWidget(
   }
 );
 
+let systemSuspended = false;
+let clockVisible = true;
+let calendarVisible = true;
+
 function reportInteractiveBounds(): void {
   const dpr = window.devicePixelRatio || 1;
-  const calRect = mustEl('calendar-widget').getBoundingClientRect();
-  const todoRect = mustEl('todo-widget').getBoundingClientRect();
+  const calEl = mustEl('calendar-widget');
+  const todoEl = mustEl('todo-widget');
+  const calRect = calEl.getBoundingClientRect();
+  const todoRect = todoEl.getBoundingClientRect();
 
-  // Clock widget stays click-through; Calendar & To-do are interactive.
+  // Clock widget stays click-through; visible Calendar & To-do panels are interactive.
   const rects = [calRect, todoRect]
     .filter((r) => r.width > 0 && r.height > 0)
     .map((r) => ({
@@ -77,6 +83,49 @@ function reportInteractiveBounds(): void {
 
 function setStageBlur(active: boolean): void {
   mustEl('wallpaper-stage').classList.toggle('blurred', Boolean(active));
+}
+
+function applyWidgetVisibility(state: RendererStateDto): void {
+  const showMaster = state.widgets.showWidgets ?? true;
+  const showClock = showMaster && (state.widgets.showClock ?? true);
+  const showCalendar = showMaster && (state.widgets.showCalendar ?? true);
+  const showTodo = showMaster && (state.widgets.showTodo ?? true);
+  const hasTopRow = showClock || showCalendar;
+  const anyVisible = hasTopRow || showTodo;
+
+  clockVisible = showClock;
+  calendarVisible = showCalendar;
+
+  const gridEl = mustEl('widget-grid');
+  const clockEl = mustEl('clock-widget');
+  const calEl = mustEl('calendar-widget');
+  const todoEl = mustEl('todo-widget');
+
+  gridEl.style.display = anyVisible ? 'grid' : 'none';
+  clockEl.style.display = showClock ? 'flex' : 'none';
+  calEl.style.display = showCalendar ? 'flex' : 'none';
+  todoEl.style.display = showTodo ? 'flex' : 'none';
+
+  if (showTodo && hasTopRow) {
+    gridEl.style.gridTemplateColumns = 'var(--top-cell-width) var(--top-cell-width)';
+    gridEl.style.gridTemplateRows = 'var(--top-row-height) var(--todo-height)';
+    todoEl.style.gridColumn = '1 / span 2';
+  } else if (showTodo) {
+    gridEl.style.gridTemplateColumns = 'calc(var(--top-cell-width) * 2 + var(--panel-gap))';
+    gridEl.style.gridTemplateRows = 'var(--todo-height)';
+    todoEl.style.gridColumn = '1';
+  } else if (showClock && showCalendar) {
+    gridEl.style.gridTemplateColumns = 'var(--top-cell-width) var(--top-cell-width)';
+    gridEl.style.gridTemplateRows = 'var(--top-row-height)';
+  } else if (hasTopRow) {
+    gridEl.style.gridTemplateColumns = 'var(--top-cell-width)';
+    gridEl.style.gridTemplateRows = 'var(--top-row-height)';
+  }
+}
+
+function syncWidgetTimers(): void {
+  clock.setSuspended(systemSuspended || !clockVisible);
+  calendar.setSuspended(systemSuspended || !calendarVisible);
 }
 
 function applyState(state: RendererStateDto): void {
@@ -140,10 +189,13 @@ function applyState(state: RendererStateDto): void {
     imgEl.style.backgroundImage = 'none';
   }
 
+  applyWidgetVisibility(state);
   clock.configure(state.widgets.use24HourClock);
   calendar.configure(state.widgets.firstDayOfWeek);
   todo.setTasks(state.tasks);
+  syncWidgetTimers();
 
+  reportInteractiveBounds();
   window.requestAnimationFrame(() => reportInteractiveBounds());
 }
 
@@ -180,8 +232,8 @@ window.chrome?.webview?.addEventListener('message', (event) => {
     }
     case 'setSuspended': {
       const { suspended } = msg.payload as { suspended: boolean };
-      clock.setSuspended(suspended);
-      calendar.setSuspended(suspended);
+      systemSuspended = Boolean(suspended);
+      syncWidgetTimers();
       break;
     }
     case 'pointerInput':

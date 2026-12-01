@@ -113,7 +113,7 @@ internal static class Program
             inputOverlay);
 
         var commandRegistry = BuiltInCommands.CreateDefaultRegistry();
-        var shellActions = new WindowsShellActions();
+        var shellActions = new WindowsShellActions(() => taskbarController.RestoreOriginalState());
         var commandEnv = new RuntimeCommandEnvironment(controller, shellActions);
 
         using var hotkeyManager = new GlobalHotkeyManager();
@@ -247,6 +247,11 @@ internal static class Program
             {
                 doubleClickDetector.Start();
             }
+        };
+
+        Microsoft.Win32.SystemEvents.SessionEnding += (_, _) =>
+        {
+            taskbarController.RestoreOriginalState();
         };
 
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged += (_, _) =>

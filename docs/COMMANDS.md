@@ -13,9 +13,21 @@ Press `Tab` for autocomplete (commands, subcommands, and paths) and `Up`/`Down` 
 | `exit` | — | Close the terminal window while keeping the wallpaper running. |
 | `quit` | `stop` | Quit KAROS completely and restore taskbar state. |
 | `settings` | — | Open the KAROS Settings window. |
+| `widgets` | `widget` | View or toggle desktop widgets (`widgets [status\|on\|off\|toggle\|clock\|calendar\|todo]`). |
 | `prompt` | `config` | View or customize prompt user/host names (`prompt user <name>`, `prompt host <name>`, `prompt reset`). |
 | `alias` | — | Manage app aliases (`alias add <key> <app>`, `alias del <key>`, `alias reset`). |
 | `apps` | — | List discovered installed Windows apps (`apps [filter]`). |
+
+## System & Power
+
+| Command | Aliases | Description |
+| --- | --- | --- |
+| `lock` | — | Lock the Windows workstation immediately. |
+| `sleep` | `suspend` | Put Windows to sleep immediately. |
+| `hibernate` | — | Hibernate the PC (if hibernation is enabled in Windows). |
+| `shutdown [seconds\|now\|cancel]` | `poweroff` | Shut down Windows immediately, after `seconds`, or `cancel` a scheduled shutdown. |
+| `restart [seconds\|now\|cancel]` | `reboot` | Restart Windows immediately, after `seconds`, or `cancel` a scheduled restart. |
+| `signout` | `logoff`, `logout` | Sign out of the current Windows session and restore taskbar state. |
 
 ## Filesystem & Navigation
 

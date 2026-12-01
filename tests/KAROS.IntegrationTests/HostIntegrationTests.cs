@@ -96,6 +96,18 @@ public class HostIntegrationTests
             using var terminal = new TerminalForm(controller, reg, env, monitor);
             terminal.ApplyTheme();
             Assert.Equal("KAROS Command Prompt", terminal.Text);
+            using (var bmp = new Bitmap(terminal.Width, terminal.Height))
+            {
+                terminal.DrawToBitmap(bmp, new Rectangle(Point.Empty, terminal.Size));
+            }
+
+            controller.UpdateSettings(s =>
+            {
+                s.Widgets.ShowWidgets = false;
+                s.Widgets.ShowClock = false;
+            });
+            Assert.False(controller.Settings.Widgets.ShowWidgets);
+            Assert.False(controller.Settings.Widgets.ShowClock);
 
             using var hk = new GlobalHotkeyManager();
             var tb = new TaskbarAutoHideController(paths, logger);

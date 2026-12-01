@@ -1,3 +1,5 @@
+using System.Drawing.Drawing2D;
+using System.Drawing.Text;
 using KAROS.Core.Commands;
 using KAROS.Core.Services;
 using KAROS.Host.Desktop;
@@ -7,13 +9,14 @@ using KAROS.Host.Win32;
 namespace KAROS.Host.Windows;
 
 /// <summary>
-/// Windows 7-themed classic command terminal with square corners, classic 3D beveled frame,
-/// custom Win7 caption buttons, kartik@karos:$ prompt, Tab autocomplete, and persistent history.
+/// Windows 7 Aero-themed command terminal with glossy glass title bar, glowing icons,
+/// joined Aero caption cluster, kartik@karos:$ prompt, Tab autocomplete, and persistent history.
 /// </summary>
 public sealed class TerminalForm : Form
 {
-    private const int TitleBarHeight = 30;
+    private const int TitleBarHeight = 32;
     private const int FramePadding = 5;
+    private const int TopFramePadding = 2;
     private const int ResizeGripSize = 6;
 
     private readonly KarosRuntimeController _controller;
@@ -21,11 +24,11 @@ public sealed class TerminalForm : Form
     private readonly ICommandEnvironment _commandEnv;
     private readonly MonitorManager _monitorManager;
 
-    private readonly Panel _titleBar;
-    private readonly Label _titleLabel;
-    private readonly CaptionButton _minBtn;
-    private readonly CaptionButton _maxBtn;
-    private readonly CaptionButton _closeBtn;
+    private readonly Win7TitleBar _titleBar;
+    private readonly AeroToolIconButton _clearBtn;
+    private readonly AeroToolIconButton _settingsBtn;
+    private readonly AeroCaptionCluster _captionCluster;
+    private readonly ContextMenuStrip _systemMenu;
     private readonly Panel _bodyContainer;
     private readonly RichTextBox _outputBox;
     private readonly Panel _promptBar;
@@ -69,55 +72,63 @@ public sealed class TerminalForm : Form
         MinimumSize = new Size(480, 300);
         Text = "KAROS Command Prompt";
         DoubleBuffered = true;
-        Padding = new Padding(FramePadding);
+        Padding = new Padding(FramePadding, TopFramePadding, FramePadding, FramePadding);
 
-        _titleBar = new Panel
+        _systemMenu = BuildSystemMenu();
+
+        _titleBar = new Win7TitleBar
         {
             Dock = DockStyle.Top,
             Height = TitleBarHeight,
-            Padding = new Padding(6, 3, 4, 3)
+            Padding = new Padding(0, 0, 0, 0)
         };
 
-        _titleLabel = new Label
+        _captionCluster = new AeroCaptionCluster();
+        _captionCluster.MinimizeClicked += (_, _) => MinimizeToBackground();
+        _captionCluster.MaximizeClicked += (_, _) => ToggleMaximize();
+        _captionCluster.CloseClicked += (_, _) => Close();
+        _captionCluster.HoveredKindChanged += (_, kind) =>
         {
-            Dock = DockStyle.Fill,
-            Text = "karos",
-            TextAlign = ContentAlignment.MiddleLeft,
-            Padding = new Padding(4, 0, 0, 0),
-            Font = new Font("Segoe UI", 9f, FontStyle.Regular),
-            AutoEllipsis = true
+            var tip = kind switch
+            {
+                CaptionButtonKind.Minimize => "Minimize",
+                CaptionButtonKind.Maximize => "Maximize",
+                CaptionButtonKind.Restore => "Restore Down",
+                CaptionButtonKind.Close => "Close (Esc)",
+                _ => null
+            };
+            if (_toolTip.GetToolTip(_captionCluster) != tip)
+            {
+                _toolTip.SetToolTip(_captionCluster, tip);
+            }
         };
 
-        var btnPanel = new FlowLayoutPanel
+        _settingsBtn = new AeroToolIconButton(AeroToolIconKind.Settings);
+        _toolTip.SetToolTip(_settingsBtn, "KAROS Settings (settings)");
+        _settingsBtn.Click += (_, _) => SettingsRequested?.Invoke();
+
+        _clearBtn = new AeroToolIconButton(AeroToolIconKind.Clear);
+        _toolTip.SetToolTip(_clearBtn, "Clear terminal (Ctrl+L)");
+
+        void LayoutTitleControls()
         {
-            Dock = DockStyle.Right,
-            FlowDirection = FlowDirection.LeftToRight,
-            WrapContents = false,
-            AutoSize = true,
-            Margin = Padding.Empty,
-            Padding = new Padding(0, 1, 0, 0),
-            BackColor = Color.Transparent
-        };
+            int right = _titleBar.ClientSize.Width;
+            _captionCluster.Location = new Point(right - _captionCluster.Width, 0);
+            _settingsBtn.Location = new Point(_captionCluster.Left - _settingsBtn.Width - 6, 0);
+            _clearBtn.Location = new Point(_settingsBtn.Left - _clearBtn.Width - 3, 0);
+            _titleBar.RightReservedWidth = _titleBar.ClientSize.Width - _clearBtn.Left + 10;
+        }
 
-        _minBtn = CreateCaptionButton(CaptionButtonKind.Minimize, "Minimize");
-        _maxBtn = CreateCaptionButton(CaptionButtonKind.Maximize, "Maximize");
-        _closeBtn = CreateCaptionButton(CaptionButtonKind.Close, "Close");
-
-        _minBtn.Click += (_, _) => MinimizeToBackground();
-        _maxBtn.Click += (_, _) => ToggleMaximize();
-        _closeBtn.Click += (_, _) => Close();
-
-        btnPanel.Controls.Add(_minBtn);
-        btnPanel.Controls.Add(_maxBtn);
-        btnPanel.Controls.Add(_closeBtn);
-
-        _titleBar.Controls.Add(_titleLabel);
-        _titleBar.Controls.Add(btnPanel);
+        _titleBar.Controls.Add(_clearBtn);
+        _titleBar.Controls.Add(_settingsBtn);
+        _titleBar.Controls.Add(_captionCluster);
+        _titleBar.Resize += (_, _) => LayoutTitleControls();
+        LayoutTitleControls();
 
         _titleBar.MouseDown += TitleBar_MouseDown;
-        _titleLabel.MouseDown += TitleBar_MouseDown;
-        _titleBar.DoubleClick += (_, _) => ToggleMaximize();
-        _titleLabel.DoubleClick += (_, _) => ToggleMaximize();
+        _titleBar.AppIconClicked += screenPoint => _systemMenu.Show(screenPoint);
+        Activated += (_, _) => { _titleBar.IsWindowActive = true; _captionCluster.IsWindowActive = true; };
+        Deactivate += (_, _) => { _titleBar.IsWindowActive = false; _captionCluster.IsWindowActive = false; };
 
         _bodyContainer = new Panel
         {
@@ -186,6 +197,11 @@ public sealed class TerminalForm : Form
             {
                 _inputBox.Focus();
             }
+        };
+        _clearBtn.Click += (_, _) =>
+        {
+            _outputBox.Clear();
+            _inputBox.Focus();
         };
 
         _promptBar.Controls.Add(_inputBox);
@@ -284,8 +300,10 @@ public sealed class TerminalForm : Form
         }
 
         BackColor = frameBg;
-        _titleBar.BackColor = titleBg;
-        _titleLabel.ForeColor = titleFg;
+        _titleBar.SetThemeColors(titleBg, titleFg, frameBg);
+        _clearBtn.SetThemeColors(titleBg, frameBg);
+        _settingsBtn.SetThemeColors(titleBg, frameBg);
+        _captionCluster.SetThemeColors(titleBg, frameBg);
 
         _bodyContainer.BackColor = bg;
         _outputBox.BackColor = bg;
@@ -309,7 +327,7 @@ public sealed class TerminalForm : Form
         var user = string.IsNullOrWhiteSpace(_controller.Settings.Terminal.PromptUser) ? "kartik" : _controller.Settings.Terminal.PromptUser.Trim();
         var host = string.IsNullOrWhiteSpace(_controller.Settings.Terminal.PromptHost) ? "karos" : _controller.Settings.Terminal.PromptHost.Trim();
         _promptLabel.Text = $"{user}@{host}:$ ";
-        _titleLabel.Text = host;
+        _titleBar.TitleText = $"{user}@{host} — KAROS";
     }
 
     protected override void OnLoad(EventArgs e)
@@ -321,21 +339,36 @@ public sealed class TerminalForm : Form
     protected override void OnPaint(PaintEventArgs e)
     {
         base.OnPaint(e);
-        // Windows 7 Basic / Classic crisp 3D outer window frame
+        // Windows 7 Aero glossy glass frame with crisp outer border & inner specular bevel
         var g = e.Graphics;
         var r = ClientRectangle;
-        var borderBase = ParseColorOrDefault(_controller.Settings.Terminal.BorderColor, Color.FromArgb(0x4D, 0x6C, 0x8F));
-        var innerFrame = ControlPaint.Light(borderBase, 0.45f);
+        var t = _controller.Settings.Terminal;
+        var titleBase = ParseColorOrDefault(t.TitleBarBackground, Color.FromArgb(0xD0, 0xDF, 0xEE));
+        var borderBase = ParseColorOrDefault(t.BorderColor, Color.FromArgb(0x4D, 0x6C, 0x8F));
 
-        using var outerDark = new Pen(Color.FromArgb(0x2B, 0x3E, 0x54));
-        using var innerHighlight = new Pen(Color.FromArgb(0xF5, 0xF9, 0xFF));
-        using var midFrame = new Pen(innerFrame, 2);
-        using var bodyHairline = new Pen(Color.FromArgb(0x55, 0x6E, 0x8A));
+        var outerRim = BlendColor(borderBase, Color.Black, 0.56f);
+        var frameTop = BlendColor(titleBase, Color.White, 0.45f);
+        var frameBot = BlendColor(borderBase, titleBase, 0.42f);
+
+        using (var frameBrush = new LinearGradientBrush(new Rectangle(0, 0, Math.Max(1, r.Width), Math.Max(1, r.Height)), frameTop, frameBot, LinearGradientMode.Vertical))
+        {
+            g.FillRectangle(frameBrush, r);
+        }
+
+        using var outerDark = new Pen(outerRim);
+        using var innerHighlight = new Pen(Color.FromArgb(220, Color.White));
+        using var innerGlowTint = new Pen(Color.FromArgb(90, 140, 215, 255));
+        using var bodyHairline = new Pen(BlendColor(borderBase, Color.Black, 0.28f));
 
         g.DrawRectangle(outerDark, 0, 0, r.Width - 1, r.Height - 1);
         g.DrawRectangle(innerHighlight, 1, 1, r.Width - 3, r.Height - 3);
-        g.DrawRectangle(midFrame, 2, 2, r.Width - 5, r.Height - 5);
-        g.DrawRectangle(bodyHairline, FramePadding - 1, FramePadding - 1, r.Width - FramePadding * 2 + 1, r.Height - FramePadding * 2 + 1);
+        g.DrawRectangle(innerGlowTint, 2, 2, r.Width - 5, r.Height - 5);
+
+        int bodyLeft = _bodyContainer.Left - 1;
+        int bodyTop = _titleBar.Bottom - 1;
+        int bodyWidth = _bodyContainer.Width + 1;
+        int bodyHeight = _bodyContainer.Height + 1;
+        g.DrawRectangle(bodyHairline, bodyLeft, bodyTop, bodyWidth, bodyHeight);
     }
 
     protected override void OnMove(EventArgs e)
@@ -410,26 +443,55 @@ public sealed class TerminalForm : Form
         {
             _isCustomMaximized = false;
             Bounds = MonitorManager.ClampWindowToScreen(_restoreBounds, screen);
-            _maxBtn.Kind = CaptionButtonKind.Maximize;
+            _captionCluster.IsMaximized = false;
         }
         else
         {
             _restoreBounds = Bounds;
             _isCustomMaximized = true;
             Bounds = screen.WorkingArea;
-            _maxBtn.Kind = CaptionButtonKind.Restore;
+            _captionCluster.IsMaximized = true;
         }
-        _maxBtn.Invalidate();
         Invalidate();
     }
 
     private void TitleBar_MouseDown(object? sender, MouseEventArgs e)
     {
-        if (e.Button == MouseButtons.Left && e.Clicks == 1 && !_isCustomMaximized)
+        if (e.Button != MouseButtons.Left) return;
+
+        if (e.Clicks >= 2)
+        {
+            ToggleMaximize();
+            return;
+        }
+
+        if (!_isCustomMaximized)
         {
             NativeMethods.ReleaseCapture();
             NativeMethods.SendMessage(Handle, NativeMethods.WM_NCLBUTTONDOWN, new IntPtr(NativeMethods.HTCAPTION), IntPtr.Zero);
         }
+    }
+
+    private ContextMenuStrip BuildSystemMenu()
+    {
+        var menu = new ContextMenuStrip();
+        var restoreItem = new ToolStripMenuItem("Restore", null, (_, _) => { if (_isCustomMaximized) ToggleMaximize(); });
+        var minItem = new ToolStripMenuItem("Minimize", null, (_, _) => MinimizeToBackground());
+        var maxItem = new ToolStripMenuItem("Maximize", null, (_, _) => { if (!_isCustomMaximized) ToggleMaximize(); });
+        menu.Items.Add(restoreItem);
+        menu.Items.Add(minItem);
+        menu.Items.Add(maxItem);
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add("Clear Terminal", null, (_, _) => { _outputBox.Clear(); _inputBox.Focus(); });
+        menu.Items.Add("KAROS Settings...", null, (_, _) => SettingsRequested?.Invoke());
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add("Hide Terminal (Esc)", null, (_, _) => Close());
+        menu.Opening += (_, _) =>
+        {
+            restoreItem.Enabled = _isCustomMaximized;
+            maxItem.Enabled = !_isCustomMaximized;
+        };
+        return menu;
     }
 
     private void InputBox_TextChanged(object? sender, EventArgs e)
@@ -667,13 +729,6 @@ public sealed class TerminalForm : Form
         return 0;
     }
 
-    private CaptionButton CreateCaptionButton(CaptionButtonKind kind, string tooltip)
-    {
-        var btn = new CaptionButton(kind);
-        _toolTip.SetToolTip(btn, tooltip);
-        return btn;
-    }
-
     private static Color ParseColorOrDefault(string hex, Color fallback)
     {
         if (!ColorService.TryNormalizeHexColor(hex, out _)) return fallback;
@@ -693,6 +748,7 @@ public sealed class TerminalForm : Form
         if (disposing)
         {
             _toolTip.Dispose();
+            _systemMenu.Dispose();
             _monoFont?.Dispose();
             _promptBoldFont?.Dispose();
             _hintFont?.Dispose();
@@ -700,23 +756,364 @@ public sealed class TerminalForm : Form
         base.Dispose(disposing);
     }
 
-    private enum CaptionButtonKind { Minimize, Maximize, Restore, Close }
-
-    private sealed class CaptionButton : Control
+    private static Color BlendColor(Color a, Color b, float amount)
     {
+        float t = Math.Clamp(amount, 0f, 1f);
+        return Color.FromArgb(
+            (int)Math.Round(a.A + (b.A - a.A) * t),
+            (int)Math.Round(a.R + (b.R - a.R) * t),
+            (int)Math.Round(a.G + (b.G - a.G) * t),
+            (int)Math.Round(a.B + (b.B - a.B) * t));
+    }
+
+    private static void PaintAeroGlassSurface(
+        Graphics g,
+        Rectangle rect,
+        Color titleBase,
+        Color borderBase,
+        bool isActive,
+        bool drawDiagonalStreaks)
+    {
+        if (rect.Width <= 0 || rect.Height <= 0) return;
+
+        int splitY = Math.Max(1, (int)(rect.Height * 0.46f));
+        var upperTop = BlendColor(titleBase, Color.White, isActive ? 0.68f : 0.78f);
+        var upperBot = BlendColor(titleBase, Color.White, isActive ? 0.25f : 0.45f);
+        var lowerTop = BlendColor(titleBase, borderBase, isActive ? 0.28f : 0.14f);
+        var lowerBot = BlendColor(titleBase, Color.White, isActive ? 0.18f : 0.32f);
+
+        using (var topBrush = new LinearGradientBrush(new Rectangle(rect.X, rect.Y, rect.Width, splitY), upperTop, upperBot, LinearGradientMode.Vertical))
+        {
+            g.FillRectangle(topBrush, rect.X, rect.Y, rect.Width, splitY);
+        }
+
+        int lowerH = Math.Max(1, rect.Height - splitY);
+        using (var botBrush = new LinearGradientBrush(new Rectangle(rect.X, rect.Y + splitY, rect.Width, lowerH), lowerTop, lowerBot, LinearGradientMode.Vertical))
+        {
+            g.FillRectangle(botBrush, rect.X, rect.Y + splitY, rect.Width, lowerH);
+        }
+
+        if (drawDiagonalStreaks)
+        {
+            var prevMode = g.SmoothingMode;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            using var streak1 = new SolidBrush(Color.FromArgb(isActive ? 42 : 24, Color.White));
+            using var streak2 = new SolidBrush(Color.FromArgb(isActive ? 22 : 12, Color.White));
+
+            g.FillPolygon(streak1,
+            [
+                new Point(rect.X + 46, rect.Y),
+                new Point(rect.X + 94, rect.Y),
+                new Point(rect.X + 66, rect.Bottom),
+                new Point(rect.X + 18, rect.Bottom)
+            ]);
+            g.FillPolygon(streak2,
+            [
+                new Point(rect.X + 110, rect.Y),
+                new Point(rect.X + 132, rect.Y),
+                new Point(rect.X + 104, rect.Bottom),
+                new Point(rect.X + 82, rect.Bottom)
+            ]);
+            g.SmoothingMode = prevMode;
+        }
+
+        using var horizonPen = new Pen(Color.FromArgb(isActive ? 140 : 95, Color.White));
+        g.DrawLine(horizonPen, rect.X, rect.Y + splitY, rect.Right - 1, rect.Y + splitY);
+
+        using var bottomGlossPen = new Pen(Color.FromArgb(75, Color.White));
+        g.DrawLine(bottomGlossPen, rect.X, rect.Bottom - 2, rect.Right - 1, rect.Bottom - 2);
+    }
+
+    private static GraphicsPath CreateBottomRoundedRectPath(Rectangle rect, int radius, bool roundBottomLeft, bool roundBottomRight)
+    {
+        var path = new GraphicsPath();
+        int d = radius * 2;
+        path.AddLine(rect.Left, rect.Top, rect.Right, rect.Top);
+
+        if (roundBottomRight && radius > 0)
+        {
+            path.AddLine(rect.Right, rect.Top, rect.Right, rect.Bottom - radius);
+            path.AddArc(rect.Right - d, rect.Bottom - d, d, d, 0, 90);
+        }
+        else
+        {
+            path.AddLine(rect.Right, rect.Top, rect.Right, rect.Bottom);
+        }
+
+        if (roundBottomLeft && radius > 0)
+        {
+            path.AddLine(rect.Right - radius, rect.Bottom, rect.Left + radius, rect.Bottom);
+            path.AddArc(rect.Left, rect.Bottom - d, d, d, 90, 90);
+        }
+        else
+        {
+            path.AddLine(rect.Right, rect.Bottom, rect.Left, rect.Bottom);
+        }
+
+        path.CloseFigure();
+        return path;
+    }
+
+    private static void DrawRadialButtonGlow(Graphics g, Rectangle rect, Color centerColor, int alpha)
+    {
+        using var path = new GraphicsPath();
+        var glowBounds = new Rectangle(rect.X - 6, rect.Y + 2, rect.Width + 12, rect.Height + 12);
+        path.AddEllipse(glowBounds);
+        using var pgb = new PathGradientBrush(path)
+        {
+            CenterPoint = new PointF(rect.X + rect.Width / 2f, rect.Bottom - 3f),
+            CenterColor = Color.FromArgb(alpha, centerColor),
+            SurroundColors = [Color.FromArgb(0, centerColor)]
+        };
+        g.FillRectangle(pgb, rect);
+    }
+
+    private static void DrawAeroGlyphHalo(Graphics g, PointF center, Color glowColor, int radius, int alpha)
+    {
+        using var path = new GraphicsPath();
+        path.AddEllipse(center.X - radius, center.Y - radius, radius * 2, radius * 2);
+        using var pgb = new PathGradientBrush(path)
+        {
+            CenterPoint = center,
+            CenterColor = Color.FromArgb(alpha, glowColor),
+            SurroundColors = [Color.FromArgb(0, glowColor)]
+        };
+        g.FillPath(pgb, path);
+    }
+
+    private enum CaptionButtonKind { None, Minimize, Maximize, Restore, Close }
+    private enum AeroToolIconKind { Clear, Settings }
+
+    private sealed class Win7TitleBar : Panel
+    {
+        private Color _titleBase = Color.FromArgb(0xD0, 0xDF, 0xEE);
+        private Color _titleFg = Color.FromArgb(0x11, 0x18, 0x27);
+        private Color _borderBase = Color.FromArgb(0x4D, 0x6C, 0x8F);
+        private string _titleText = "kartik@karos — KAROS";
+        private bool _isWindowActive = true;
+        private bool _iconHovered;
+
+        public event Action<Point>? AppIconClicked;
+
+        [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+        public int RightReservedWidth { get; set; } = 172;
+
+        [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+        public string TitleText
+        {
+            get => _titleText;
+            set { if (_titleText != value) { _titleText = value; Invalidate(); } }
+        }
+
+        [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+        public bool IsWindowActive
+        {
+            get => _isWindowActive;
+            set { if (_isWindowActive != value) { _isWindowActive = value; Invalidate(); } }
+        }
+
+        public Win7TitleBar()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        }
+
+        public void SetThemeColors(Color titleBase, Color titleFg, Color borderBase)
+        {
+            _titleBase = titleBase;
+            _titleFg = titleFg;
+            _borderBase = borderBase;
+            Invalidate();
+        }
+
+        private Rectangle GetIconHitRect()
+        {
+            int iconH = Math.Max(16, (int)Math.Round(Height * 0.62));
+            int iconW = Math.Max(18, (int)Math.Round(iconH * 1.1));
+            int y = Math.Max(2, (Height - iconH) / 2);
+            return new Rectangle(5, y, iconW + 4, iconH);
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == NativeMethods.WM_NCHITTEST)
+            {
+                var pt = PointToClient(Cursor.Position);
+                if (pt.Y <= 4)
+                {
+                    m.Result = new IntPtr(NativeMethods.HTTRANSPARENT);
+                    return;
+                }
+            }
+            base.WndProc(ref m);
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            var iconRect = GetIconHitRect();
+            bool overIcon = iconRect.Contains(e.Location);
+            if (overIcon != _iconHovered)
+            {
+                _iconHovered = overIcon;
+                Cursor = overIcon ? Cursors.Hand : Cursors.Default;
+                Invalidate(Rectangle.Inflate(iconRect, 8, 6));
+            }
+            base.OnMouseMove(e);
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            if (_iconHovered)
+            {
+                _iconHovered = false;
+                Cursor = Cursors.Default;
+                Invalidate(Rectangle.Inflate(GetIconHitRect(), 8, 6));
+            }
+            base.OnMouseLeave(e);
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            var iconRect = GetIconHitRect();
+            if (e.Button == MouseButtons.Left && e.Clicks == 1 && iconRect.Contains(e.Location))
+            {
+                AppIconClicked?.Invoke(PointToScreen(new Point(iconRect.Left, iconRect.Bottom + 2)));
+                return;
+            }
+            base.OnMouseDown(e);
+        }
+
+        protected override void OnPaintBackground(PaintEventArgs e)
+        {
+            PaintAeroGlassSurface(e.Graphics, ClientRectangle, _titleBase, _borderBase, _isWindowActive, drawDiagonalStreaks: true);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+
+            // Left glowing Windows 7 Command Prompt icon
+            var hitRect = GetIconHitRect();
+            int iconH = Math.Max(14, (int)Math.Round(Height * 0.50));
+            int iconW = Math.Max(16, (int)Math.Round(iconH * 1.15));
+            int iconY = (Height - iconH) / 2;
+            DrawGlowingTerminalIcon(g, new Rectangle(hitRect.Left + 2, iconY, iconW, iconH), _iconHovered, _isWindowActive);
+
+            // Windows 7 Aero title text with signature soft feathered white halo glow
+            int textX = hitRect.Right + 6;
+            int textW = Math.Max(40, Width - textX - RightReservedWidth);
+            var textRect = new Rectangle(textX, 0, textW, Height);
+
+            float brightness = _titleBase.GetBrightness();
+            var textColor = brightness < 0.42f ? Color.White : _titleFg;
+            var haloColor = brightness < 0.42f
+                ? Color.FromArgb(140, 0, 0, 0)
+                : Color.FromArgb(_isWindowActive ? 175 : 135, 255, 255, 255);
+
+            using var font = new Font("Segoe UI", 9.25f, FontStyle.Regular);
+            using var sf = new StringFormat(StringFormatFlags.NoWrap)
+            {
+                Alignment = StringAlignment.Near,
+                LineAlignment = StringAlignment.Center,
+                Trimming = StringTrimming.EllipsisCharacter
+            };
+
+            if (brightness >= 0.42f)
+            {
+                var measured = g.MeasureString(_titleText, font, textW, sf);
+                int glowW = Math.Min(textW + 18, Math.Max(24, (int)Math.Ceiling(measured.Width) + 22));
+                var glowBounds = new Rectangle(textRect.X - 8, 2, glowW, Math.Max(8, Height - 4));
+                using var glowPath = new GraphicsPath();
+                glowPath.AddEllipse(glowBounds);
+                using var glowBrush = new PathGradientBrush(glowPath)
+                {
+                    CenterPoint = new PointF(glowBounds.X + glowBounds.Width * 0.45f, glowBounds.Y + glowBounds.Height * 0.5f),
+                    CenterColor = Color.FromArgb(_isWindowActive ? 135 : 85, Color.White),
+                    SurroundColors = [Color.FromArgb(0, Color.White)]
+                };
+                g.FillPath(glowBrush, glowPath);
+            }
+
+            using (var haloBrush = new SolidBrush(haloColor))
+            {
+                foreach (var (dx, dy) in new[] { (-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (1, 1) })
+                {
+                    var r = textRect;
+                    r.Offset(dx, dy);
+                    g.DrawString(_titleText, font, haloBrush, r, sf);
+                }
+            }
+
+            using var fgBrush = new SolidBrush(textColor);
+            g.DrawString(_titleText, font, fgBrush, textRect, sf);
+        }
+
+        private static void DrawGlowingTerminalIcon(Graphics g, Rectangle box, bool hovered, bool active)
+        {
+            var center = new PointF(box.X + box.Width / 2f, box.Y + box.Height / 2f);
+            int haloRadius = Math.Max(10, (int)Math.Round(box.Height * (hovered ? 0.95 : 0.78)));
+            DrawAeroGlyphHalo(g, center, Color.FromArgb(120, 220, 255), haloRadius, hovered ? 225 : active ? 140 : 85);
+
+            var oldSmooth = g.SmoothingMode;
+            g.SmoothingMode = SmoothingMode.None;
+
+            // Mini glossy Win7 window emblem
+            int barH = Math.Max(3, box.Height / 4);
+            using var outerPen = new Pen(hovered ? Color.FromArgb(0x2B, 0x7A, 0xC9) : Color.FromArgb(0x1B, 0x32, 0x4B));
+            using var innerBevel = new Pen(Color.FromArgb(200, 175, 230, 255));
+            using var miniBar = new LinearGradientBrush(new Rectangle(box.X + 1, box.Y + 1, Math.Max(1, box.Width - 2), barH), Color.FromArgb(0x88, 0xCB, 0xFF), Color.FromArgb(0x2D, 0x74, 0xC4), LinearGradientMode.Vertical);
+            using var screenBrush = new SolidBrush(Color.FromArgb(0x0B, 0x11, 0x1A));
+
+            g.FillRectangle(screenBrush, box);
+            g.FillRectangle(miniBar, box.X + 1, box.Y + 1, Math.Max(1, box.Width - 2), barH);
+            g.DrawRectangle(outerPen, box.X, box.Y, box.Width - 1, box.Height - 1);
+            g.DrawLine(innerBevel, box.X + 1, box.Y + 1, box.Right - 2, box.Y + 1);
+
+            // Glowing >_ prompt inside mini terminal
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            float sx = box.Width / 18f;
+            float sy = box.Height / 16f;
+            var glowPrompt = hovered ? Color.FromArgb(0x9E, 0xFF, 0xCF) : Color.FromArgb(0x5E, 0xF2, 0xA5);
+            using var promptGlowPen = new Pen(Color.FromArgb(115, 94, 242, 165), 2.2f * sx);
+            using var promptPen = new Pen(glowPrompt, 1.35f * sx);
+
+            float px = box.X + 3.8f * sx;
+            float py = box.Y + 7.6f * sy;
+            PointF[] chevron = [new(px, py), new(px + 3f * sx, py + 2f * sy), new(px, py + 4f * sy)];
+            g.DrawLines(promptGlowPen, chevron);
+            g.DrawLines(promptPen, chevron);
+            g.DrawLine(promptGlowPen, px + 4.8f * sx, py + 4f * sy, px + 8.8f * sx, py + 4f * sy);
+            g.DrawLine(promptPen, px + 4.8f * sx, py + 4f * sy, px + 8.8f * sx, py + 4f * sy);
+
+            g.SmoothingMode = oldSmooth;
+        }
+    }
+
+    private sealed class AeroToolIconButton : Control
+    {
+        private readonly AeroToolIconKind _kind;
+        private Color _titleBase = Color.FromArgb(0xD0, 0xDF, 0xEE);
+        private Color _borderBase = Color.FromArgb(0x4D, 0x6C, 0x8F);
         private bool _hovered;
         private bool _pressed;
 
-        [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
-        public CaptionButtonKind Kind { get; set; }
-
-        public CaptionButton(CaptionButtonKind kind)
+        public AeroToolIconButton(AeroToolIconKind kind)
         {
-            Kind = kind;
+            _kind = kind;
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.SupportsTransparentBackColor, true);
             TabStop = false;
-            Size = kind == CaptionButtonKind.Close ? new Size(34, 21) : new Size(26, 21);
-            Margin = new Padding(2, 0, 0, 0);
-            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
+            Size = new Size(26, 20);
+            BackColor = Color.Transparent;
+            Cursor = Cursors.Hand;
+        }
+
+        public void SetThemeColors(Color titleBase, Color borderBase)
+        {
+            _titleBase = titleBase;
+            _borderBase = borderBase;
+            Invalidate();
         }
 
         protected override void OnMouseEnter(EventArgs e) { _hovered = true; Invalidate(); base.OnMouseEnter(e); }
@@ -727,59 +1124,372 @@ public sealed class TerminalForm : Form
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics;
-            var r = new Rectangle(0, 0, Width - 1, Height - 1);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            var rect = new Rectangle(0, 0, Width - 1, Height - 1);
 
-            Color fill;
-            Color glyphColor = Color.FromArgb(0x1E, 0x2B, 0x3C);
+            using var clipPath = CreateBottomRoundedRectPath(rect, 3, roundBottomLeft: true, roundBottomRight: true);
+            var oldClip = g.Clip;
+            g.SetClip(clipPath);
 
-            if (Kind == CaptionButtonKind.Close)
+            // Translucent Aero glass pill
+            var baseAlpha = _pressed ? 170 : _hovered ? 195 : 85;
+            var topGlow = _pressed
+                ? Color.FromArgb(baseAlpha, BlendColor(_borderBase, Color.Black, 0.2f))
+                : _hovered
+                    ? Color.FromArgb(215, 225, 247, 255)
+                    : Color.FromArgb(baseAlpha, Color.White);
+            var botGlow = _pressed
+                ? Color.FromArgb(baseAlpha, BlendColor(_borderBase, Color.Black, 0.35f))
+                : _hovered
+                    ? Color.FromArgb(200, 95, 195, 255)
+                    : Color.FromArgb(75, _titleBase);
+
+            using (var grad = new LinearGradientBrush(new Rectangle(0, 0, Width, Height), topGlow, botGlow, LinearGradientMode.Vertical))
             {
-                fill = _pressed
-                    ? Color.FromArgb(0xB5, 0x2B, 0x24)
-                    : _hovered
-                        ? Color.FromArgb(0xE0, 0x43, 0x3B)
-                        : Color.FromArgb(0xD3, 0x5B, 0x54);
-                glyphColor = Color.White;
+                g.FillRectangle(grad, 0, 0, Width, Height);
+            }
+
+            if (_hovered && !_pressed)
+            {
+                var bloomColor = _kind == AeroToolIconKind.Settings
+                    ? Color.FromArgb(120, 225, 255)
+                    : Color.FromArgb(145, 235, 255);
+                DrawRadialButtonGlow(g, rect, bloomColor, 225);
+            }
+
+            g.Clip = oldClip;
+
+            using var outerPen = new Pen(_hovered ? Color.FromArgb(230, 80, 175, 235) : Color.FromArgb(120, BlendColor(_borderBase, Color.Black, 0.35f)));
+            using var innerPen = new Pen(Color.FromArgb(_hovered ? 210 : 120, Color.White));
+            g.DrawPath(outerPen, clipPath);
+            g.DrawLine(innerPen, 1, 1, Width - 2, 1);
+
+            float cx = Width / 2f;
+            float cy = Height / 2f;
+            float scale = Height / 20f;
+            DrawAeroGlyphHalo(g, new PointF(cx, cy), Color.FromArgb(150, 235, 255), (int)Math.Round((_hovered ? 10 : 7) * scale), _hovered ? 210 : 75);
+
+            var glyphColor = _hovered ? Color.White : Color.FromArgb(0x1D, 0x33, 0x4D);
+            var shadowColor = Color.FromArgb(_hovered ? 160 : 80, _hovered ? Color.FromArgb(0x0B, 0x3D, 0x6B) : Color.White);
+
+            if (_kind == AeroToolIconKind.Settings)
+            {
+                DrawGearGlyph(g, cx + 0.5f, cy + 0.5f, scale, shadowColor);
+                DrawGearGlyph(g, cx, cy, scale, glyphColor);
             }
             else
             {
-                fill = _pressed
-                    ? Color.FromArgb(0xB6, 0xCE, 0xEA)
-                    : _hovered
-                        ? Color.FromArgb(0xEE, 0xF5, 0xFD)
-                        : Color.FromArgb(0xDB, 0xE7, 0xF5);
+                DrawClearGlyph(g, cx + 0.5f, cy + 0.5f, scale, shadowColor);
+                DrawClearGlyph(g, cx, cy, scale, glyphColor);
+            }
+        }
+
+        private static void DrawGearGlyph(Graphics g, float cx, float cy, float scale, Color color)
+        {
+            using var pen = new Pen(color, 1.5f * scale);
+            float r = 3.2f * scale;
+            g.DrawEllipse(pen, cx - r, cy - r, r * 2f, r * 2f);
+            for (int i = 0; i < 8; i++)
+            {
+                double ang = i * Math.PI / 4.0;
+                float x1 = cx + (float)(Math.Cos(ang) * 3.6 * scale);
+                float y1 = cy + (float)(Math.Sin(ang) * 3.6 * scale);
+                float x2 = cx + (float)(Math.Cos(ang) * 5.2 * scale);
+                float y2 = cy + (float)(Math.Sin(ang) * 5.2 * scale);
+                g.DrawLine(pen, x1, y1, x2, y2);
+            }
+        }
+
+        private static void DrawClearGlyph(Graphics g, float cx, float cy, float scale, Color color)
+        {
+            using var pen = new Pen(color, 1.45f * scale) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+            g.DrawLine(pen, cx - 4.5f * scale, cy - 3.2f * scale, cx + 4.5f * scale, cy - 3.2f * scale);
+            g.DrawLine(pen, cx - 4.5f * scale, cy, cx + 1.5f * scale, cy);
+            g.DrawLine(pen, cx - 4.5f * scale, cy + 3.2f * scale, cx + 1.5f * scale, cy + 3.2f * scale);
+            g.DrawLine(pen, cx + 2.2f * scale, cy + 0.8f * scale, cx + 5.0f * scale, cy + 3.6f * scale);
+            g.DrawLine(pen, cx + 5.0f * scale, cy + 0.8f * scale, cx + 2.2f * scale, cy + 3.6f * scale);
+        }
+    }
+
+    private sealed class AeroCaptionCluster : Control
+    {
+        private Color _titleBase = Color.FromArgb(0xD0, 0xDF, 0xEE);
+        private Color _borderBase = Color.FromArgb(0x4D, 0x6C, 0x8F);
+        private CaptionButtonKind _hovered = CaptionButtonKind.None;
+        private CaptionButtonKind _pressed = CaptionButtonKind.None;
+        private bool _isWindowActive = true;
+        private bool _isMaximized;
+
+        public event EventHandler? MinimizeClicked;
+        public event EventHandler? MaximizeClicked;
+        public event EventHandler? CloseClicked;
+        public event EventHandler<CaptionButtonKind>? HoveredKindChanged;
+
+        [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+        public bool IsWindowActive
+        {
+            get => _isWindowActive;
+            set { if (_isWindowActive != value) { _isWindowActive = value; Invalidate(); } }
+        }
+
+        [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+        public bool IsMaximized
+        {
+            get => _isMaximized;
+            set { if (_isMaximized != value) { _isMaximized = value; Invalidate(); } }
+        }
+
+        public AeroCaptionCluster()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.SupportsTransparentBackColor, true);
+            TabStop = false;
+            Size = new Size(104, 20);
+            BackColor = Color.Transparent;
+        }
+
+        public void SetThemeColors(Color titleBase, Color borderBase)
+        {
+            _titleBase = titleBase;
+            _borderBase = borderBase;
+            Invalidate();
+        }
+
+        private int MinWidth => Math.Max(20, (int)Math.Round(Width * (29.0 / 104.0)));
+        private int MaxWidth => MinWidth;
+        private int CloseWidth => Math.Max(28, Width - MinWidth - MaxWidth);
+
+        private Rectangle MinRect => new(0, 0, MinWidth, Height - 1);
+        private Rectangle MaxRect => new(MinWidth, 0, MaxWidth, Height - 1);
+        private Rectangle CloseRect => new(MinWidth + MaxWidth, 0, CloseWidth, Height - 1);
+
+        private CaptionButtonKind HitTest(Point pt)
+        {
+            if (pt.Y < 0 || pt.Y >= Height) return CaptionButtonKind.None;
+            if (pt.X >= 0 && pt.X < MinWidth) return CaptionButtonKind.Minimize;
+            if (pt.X >= MinWidth && pt.X < MinWidth + MaxWidth) return CaptionButtonKind.Maximize;
+            if (pt.X >= MinWidth + MaxWidth && pt.X < Width) return CaptionButtonKind.Close;
+            return CaptionButtonKind.None;
+        }
+
+        private CaptionButtonKind DisplayKind(CaptionButtonKind kind)
+            => kind == CaptionButtonKind.Maximize && _isMaximized ? CaptionButtonKind.Restore : kind;
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            var next = HitTest(e.Location);
+            if (next != _hovered)
+            {
+                _hovered = next;
+                HoveredKindChanged?.Invoke(this, DisplayKind(_hovered));
+                Invalidate();
+            }
+            base.OnMouseMove(e);
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            if (_hovered != CaptionButtonKind.None || _pressed != CaptionButtonKind.None)
+            {
+                _hovered = CaptionButtonKind.None;
+                _pressed = CaptionButtonKind.None;
+                HoveredKindChanged?.Invoke(this, CaptionButtonKind.None);
+                Invalidate();
+            }
+            base.OnMouseLeave(e);
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            if (e.Button == MouseButtons.Left)
+            {
+                _pressed = HitTest(e.Location);
+                Invalidate();
+            }
+            base.OnMouseDown(e);
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            if (e.Button == MouseButtons.Left)
+            {
+                var released = HitTest(e.Location);
+                var wasPressed = _pressed;
+                _pressed = CaptionButtonKind.None;
+                Invalidate();
+
+                if (released != CaptionButtonKind.None && released == wasPressed)
+                {
+                    switch (released)
+                    {
+                        case CaptionButtonKind.Minimize:
+                            MinimizeClicked?.Invoke(this, EventArgs.Empty);
+                            break;
+                        case CaptionButtonKind.Maximize:
+                            MaximizeClicked?.Invoke(this, EventArgs.Empty);
+                            break;
+                        case CaptionButtonKind.Close:
+                            CloseClicked?.Invoke(this, EventArgs.Empty);
+                            break;
+                    }
+                }
+            }
+            base.OnMouseUp(e);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            var fullRect = new Rectangle(0, 0, Width - 1, Height - 1);
+            using var outerPath = CreateBottomRoundedRectPath(fullRect, 3, roundBottomLeft: true, roundBottomRight: true);
+
+            var oldClip = g.Clip;
+            g.SetClip(outerPath);
+
+            PaintAeroCell(g, MinRect, CaptionButtonKind.Minimize);
+            PaintAeroCell(g, MaxRect, CaptionButtonKind.Maximize);
+            PaintAeroCell(g, CloseRect, CaptionButtonKind.Close);
+
+            // Crisp Aero button separators
+            var divColor = Color.FromArgb(_isWindowActive ? 155 : 100, BlendColor(_borderBase, Color.Black, 0.45f));
+            using var divPen = new Pen(divColor);
+            using var divHighlight = new Pen(Color.FromArgb(115, Color.White));
+            g.DrawLine(divPen, MinWidth, 0, MinWidth, Height - 1);
+            g.DrawLine(divHighlight, MinWidth + 1, 1, MinWidth + 1, Height - 2);
+            g.DrawLine(divPen, MinWidth + MaxWidth, 0, MinWidth + MaxWidth, Height - 1);
+            g.DrawLine(divHighlight, MinWidth + MaxWidth + 1, 1, MinWidth + MaxWidth + 1, Height - 2);
+
+            g.Clip = oldClip;
+
+            // Cluster outer dark glass border + bright inner rim
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            using var outerBorder = new Pen(Color.FromArgb(_isWindowActive ? 195 : 130, BlendColor(_borderBase, Color.Black, 0.48f)));
+            g.DrawPath(outerBorder, outerPath);
+
+            var innerRect = new Rectangle(1, 0, Width - 3, Height - 2);
+            using var innerPath = CreateBottomRoundedRectPath(innerRect, 2, roundBottomLeft: true, roundBottomRight: true);
+            using var innerRim = new Pen(Color.FromArgb(150, Color.White));
+            g.DrawPath(innerRim, innerPath);
+        }
+
+        private void PaintAeroCell(Graphics g, Rectangle cell, CaptionButtonKind kind)
+        {
+            bool isHovered = _hovered == kind;
+            bool isPressed = _pressed == kind;
+            bool isClose = kind == CaptionButtonKind.Close;
+            int splitY = Math.Max(1, cell.Height / 2);
+
+            if (isClose)
+            {
+                var topA = isPressed ? Color.FromArgb(230, 175, 45, 38)
+                    : isHovered ? Color.FromArgb(245, 255, 148, 134)
+                    : Color.FromArgb(_isWindowActive ? 215 : 140, 232, 132, 122);
+                var topB = isPressed ? Color.FromArgb(235, 145, 28, 22)
+                    : isHovered ? Color.FromArgb(245, 236, 72, 56)
+                    : Color.FromArgb(_isWindowActive ? 215 : 140, 206, 76, 66);
+                var botA = isPressed ? Color.FromArgb(240, 120, 18, 14)
+                    : isHovered ? Color.FromArgb(250, 214, 34, 22)
+                    : Color.FromArgb(_isWindowActive ? 225 : 150, 182, 42, 34);
+                var botB = isPressed ? Color.FromArgb(240, 140, 24, 18)
+                    : isHovered ? Color.FromArgb(250, 240, 68, 44)
+                    : Color.FromArgb(_isWindowActive ? 225 : 150, 198, 62, 50);
+
+                using (var topBrush = new LinearGradientBrush(new Rectangle(cell.X, 0, cell.Width, splitY), topA, topB, LinearGradientMode.Vertical))
+                    g.FillRectangle(topBrush, cell.X, 0, cell.Width, splitY);
+                using (var botBrush = new LinearGradientBrush(new Rectangle(cell.X, splitY, cell.Width, cell.Height - splitY), botA, botB, LinearGradientMode.Vertical))
+                    g.FillRectangle(botBrush, cell.X, splitY, cell.Width, cell.Height - splitY);
+
+                if (isHovered && !isPressed)
+                {
+                    DrawRadialButtonGlow(g, cell, Color.FromArgb(255, 165, 110), 235);
+                }
+            }
+            else
+            {
+                var topA = isPressed ? Color.FromArgb(225, 115, 155, 195)
+                    : isHovered ? Color.FromArgb(235, 235, 250, 255)
+                    : Color.FromArgb(_isWindowActive ? 145 : 95, 255, 255, 255);
+                var topB = isPressed ? Color.FromArgb(225, 92, 134, 178)
+                    : isHovered ? Color.FromArgb(230, 182, 228, 255)
+                    : Color.FromArgb(_isWindowActive ? 85 : 55, 230, 242, 255);
+                var botA = isPressed ? Color.FromArgb(235, 65, 112, 162)
+                    : isHovered ? Color.FromArgb(240, 118, 202, 250)
+                    : Color.FromArgb(_isWindowActive ? 95 : 65, BlendColor(_titleBase, _borderBase, 0.3f));
+                var botB = isPressed ? Color.FromArgb(235, 85, 138, 190)
+                    : isHovered ? Color.FromArgb(245, 172, 232, 255)
+                    : Color.FromArgb(_isWindowActive ? 120 : 75, BlendColor(_titleBase, Color.White, 0.2f));
+
+                using (var topBrush = new LinearGradientBrush(new Rectangle(cell.X, 0, cell.Width, splitY), topA, topB, LinearGradientMode.Vertical))
+                    g.FillRectangle(topBrush, cell.X, 0, cell.Width, splitY);
+                using (var botBrush = new LinearGradientBrush(new Rectangle(cell.X, splitY, cell.Width, cell.Height - splitY), botA, botB, LinearGradientMode.Vertical))
+                    g.FillRectangle(botBrush, cell.X, splitY, cell.Width, cell.Height - splitY);
+
+                if (isHovered && !isPressed)
+                {
+                    DrawRadialButtonGlow(g, cell, Color.FromArgb(140, 235, 255), 230);
+                }
             }
 
-            using var bgBrush = new SolidBrush(fill);
-            g.FillRectangle(bgBrush, 0, 0, Width, Height);
+            // Inner glowing border highlight on hovered button
+            if (isHovered)
+            {
+                using var hoverRim = new Pen(isClose ? Color.FromArgb(215, 255, 205, 195) : Color.FromArgb(220, 185, 242, 255));
+                int rimRightPad = isClose ? 4 : 3;
+                g.DrawRectangle(hoverRim, cell.X + 1, 1, Math.Max(1, cell.Width - rimRightPad), Math.Max(1, cell.Height - 2));
+            }
 
-            using var borderPen = new Pen(Kind == CaptionButtonKind.Close ? Color.FromArgb(0x8C, 0x2B, 0x26) : Color.FromArgb(0x74, 0x8F, 0xB0));
-            using var highlightPen = new Pen(Color.FromArgb(180, Color.White));
-            g.DrawRectangle(borderPen, r);
-            g.DrawLine(highlightPen, 1, 1, Width - 2, 1);
+            // Draw crisp Aero glyph with dark contrast outline + bright glow halo
+            int cx = cell.X + cell.Width / 2;
+            int cy = cell.Height / 2;
+            float scale = Height / 20f;
+            var actualKind = DisplayKind(kind);
 
-            using var glyphPen = new Pen(glyphColor, 1.5f);
-            int cx = Width / 2;
-            int cy = Height / 2;
+            if (isHovered || isClose)
+            {
+                var haloCol = isClose ? Color.FromArgb(255, 220, 210) : Color.FromArgb(175, 240, 255);
+                DrawAeroGlyphHalo(g, new PointF(cx, cy), haloCol, (int)Math.Round((isHovered ? 10 : 7) * scale), isHovered ? 205 : 90);
+            }
 
-            switch (Kind)
+            var outlineColor = Color.FromArgb(isClose ? 175 : 155, 16, 30, 48);
+            var glyphColor = Color.White;
+
+            DrawGlyph(g, actualKind, cx, cy + 1, scale, outlineColor, 2.3f * scale);
+            DrawGlyph(g, actualKind, cx, cy, scale, glyphColor, 1.5f * scale);
+        }
+
+        private static void DrawGlyph(Graphics g, CaptionButtonKind kind, int cx, int cy, float scale, Color color, float stroke)
+        {
+            var prevSmooth = g.SmoothingMode;
+            using var pen = new Pen(color, stroke);
+            int s4 = Math.Max(3, (int)Math.Round(4 * scale));
+            int s5 = Math.Max(4, (int)Math.Round(5 * scale));
+            int s3 = Math.Max(2, (int)Math.Round(3 * scale));
+            int s2 = Math.Max(2, (int)Math.Round(2 * scale));
+
+            switch (kind)
             {
                 case CaptionButtonKind.Minimize:
-                    g.DrawLine(glyphPen, cx - 4, cy + 3, cx + 4, cy + 3);
+                    g.SmoothingMode = SmoothingMode.None;
+                    g.DrawLine(pen, cx - s4, cy + s3, cx + s4, cy + s3);
                     break;
                 case CaptionButtonKind.Maximize:
-                    g.DrawRectangle(glyphPen, cx - 4, cy - 4, 8, 8);
-                    g.DrawLine(glyphPen, cx - 4, cy - 3, cx + 4, cy - 3);
+                    g.SmoothingMode = SmoothingMode.None;
+                    g.DrawRectangle(pen, cx - s4, cy - s4, s4 * 2, s4 * 2 - 1);
+                    g.DrawLine(pen, cx - s4, cy - s3, cx + s4, cy - s3);
                     break;
                 case CaptionButtonKind.Restore:
-                    g.DrawRectangle(glyphPen, cx - 2, cy - 4, 6, 6);
-                    g.DrawRectangle(glyphPen, cx - 5, cy - 1, 6, 6);
+                    g.SmoothingMode = SmoothingMode.None;
+                    g.DrawRectangle(pen, cx - s2, cy - s4, s5 + 1, s5);
+                    g.DrawRectangle(pen, cx - s5, cy - 1, s5 + 1, s5);
                     break;
                 case CaptionButtonKind.Close:
-                    g.DrawLine(glyphPen, cx - 4, cy - 4, cx + 4, cy + 4);
-                    g.DrawLine(glyphPen, cx + 4, cy - 4, cx - 4, cy + 4);
+                    g.SmoothingMode = SmoothingMode.AntiAlias;
+                    pen.StartCap = LineCap.Round;
+                    pen.EndCap = LineCap.Round;
+                    g.DrawLine(pen, cx - s4, cy - s4, cx + s4, cy + s4);
+                    g.DrawLine(pen, cx + s4, cy - s4, cx - s4, cy + s4);
                     break;
             }
+            g.SmoothingMode = prevSmooth;
         }
     }
 }

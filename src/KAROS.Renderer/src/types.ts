@@ -17,6 +17,10 @@ export interface RendererStateDto {
     imageFit: 'cover' | 'contain' | 'stretch' | 'center' | 'tile';
   };
   widgets: {
+    showWidgets: boolean;
+    showClock: boolean;
+    showCalendar: boolean;
+    showTodo: boolean;
     insetLeft: number;
     insetTop: number;
     gap: number;

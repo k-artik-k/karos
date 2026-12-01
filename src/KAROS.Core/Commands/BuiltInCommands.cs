@@ -15,6 +15,9 @@ public static class BuiltInCommands
 
     private static readonly string[] BackgroundSubcommands = ["status", "solid", "image", "fit"];
     private static readonly string[] FitModes = ["cover", "contain", "stretch", "center", "tile"];
+    private static readonly string[] PowerSubcommands = ["now", "cancel"];
+    private static readonly string[] WidgetSubcommands = ["status", "on", "off", "toggle", "clock", "calendar", "todo"];
+    private static readonly string[] ToggleModes = ["on", "off", "toggle"];
 
     public static CommandRegistry CreateDefaultRegistry()
     {
@@ -226,6 +229,73 @@ public static class BuiltInCommands
             "preferences",
             "settings",
             (_, _) => new CommandExecutionResult([], OpenSettings: true)));
+
+        reg.Register(new CommandDefinition(
+            "widgets",
+            ["widget"],
+            "toggle desktop widgets",
+            "widgets [status|on|off|toggle|clock|calendar|todo]",
+            HandleWidgets,
+            (args, _) =>
+            {
+                if (args.Count <= 1)
+                {
+                    var p = args.FirstOrDefault() ?? string.Empty;
+                    return WidgetSubcommands.Where(s => s.StartsWith(p, StringComparison.OrdinalIgnoreCase)).ToArray();
+                }
+                if (args.Count == 2 && args[0].ToLowerInvariant() is "clock" or "calendar" or "todo")
+                {
+                    return ToggleModes
+                        .Where(m => m.StartsWith(args[1], StringComparison.OrdinalIgnoreCase))
+                        .Select(m => $"{args[0].ToLowerInvariant()} {m}")
+                        .ToArray();
+                }
+                return [];
+            }));
+
+        reg.Register(new CommandDefinition(
+            "lock",
+            [],
+            "lock windows",
+            "lock",
+            (cmd, env) => HandleSimplePowerCommand(cmd, env, SystemPowerAction.Lock, "lock", closeTerminal: true, quitApplication: false)));
+
+        reg.Register(new CommandDefinition(
+            "sleep",
+            ["suspend"],
+            "sleep pc",
+            "sleep",
+            (cmd, env) => HandleSimplePowerCommand(cmd, env, SystemPowerAction.Sleep, "sleep", closeTerminal: true, quitApplication: false)));
+
+        reg.Register(new CommandDefinition(
+            "hibernate",
+            [],
+            "hibernate pc",
+            "hibernate",
+            (cmd, env) => HandleSimplePowerCommand(cmd, env, SystemPowerAction.Hibernate, "hibernate", closeTerminal: true, quitApplication: false)));
+
+        reg.Register(new CommandDefinition(
+            "shutdown",
+            ["poweroff"],
+            "shutdown pc",
+            "shutdown [seconds|now|cancel]",
+            (cmd, env) => HandleTimedPowerCommand(cmd, env, SystemPowerAction.Shutdown, "shutdown"),
+            (args, _) => CompletePowerArg(args)));
+
+        reg.Register(new CommandDefinition(
+            "restart",
+            ["reboot"],
+            "restart pc",
+            "restart [seconds|now|cancel]",
+            (cmd, env) => HandleTimedPowerCommand(cmd, env, SystemPowerAction.Restart, "restart"),
+            (args, _) => CompletePowerArg(args)));
+
+        reg.Register(new CommandDefinition(
+            "signout",
+            ["logoff", "logout"],
+            "sign out windows",
+            "signout",
+            (cmd, env) => HandleSimplePowerCommand(cmd, env, SystemPowerAction.SignOut, "signout", closeTerminal: false, quitApplication: true)));
 
         RegisterEasterEggs(reg);
 
@@ -775,6 +845,142 @@ public static class BuiltInCommands
         }
 
         return new CommandExecutionResult([new CommandOutputLine("usage: prompt [user <name>|host <name>|reset]", CommandOutputSeverity.Warning)]);
+    }
+
+    private static CommandExecutionResult HandleWidgets(ParsedCommand cmd, ICommandEnvironment env)
+    {
+        var w = env.Settings.Widgets;
+        var sub = cmd.Args.Count > 0 ? cmd.Args[0].ToLowerInvariant() : "status";
+
+        if (sub == "status")
+        {
+            return new CommandExecutionResult([
+                new CommandOutputLine(
+                    $"widgets={StateWord(w.ShowWidgets)} clock={StateWord(w.ShowClock)} calendar={StateWord(w.ShowCalendar)} todo={StateWord(w.ShowTodo)}",
+                    CommandOutputSeverity.Info)
+            ]);
+        }
+
+        if (sub is "on" or "off" or "toggle")
+        {
+            bool next = ApplyToggle(w.ShowWidgets, sub);
+            env.UpdateSettings(s => s.Widgets.ShowWidgets = next);
+            return new CommandExecutionResult([new CommandOutputLine($"widgets -> {StateWord(next)}", CommandOutputSeverity.Success)]);
+        }
+
+        if (sub is "clock" or "calendar" or "todo")
+        {
+            var mode = cmd.Args.Count >= 2 ? cmd.Args[1].ToLowerInvariant() : "toggle";
+            if (mode is not ("on" or "off" or "toggle"))
+            {
+                return new CommandExecutionResult([new CommandOutputLine($"usage: widgets {sub} [on|off|toggle]", CommandOutputSeverity.Warning)]);
+            }
+
+            bool next = false;
+            env.UpdateSettings(s =>
+            {
+                next = sub switch
+                {
+                    "clock" => s.Widgets.ShowClock = ApplyToggle(s.Widgets.ShowClock, mode),
+                    "calendar" => s.Widgets.ShowCalendar = ApplyToggle(s.Widgets.ShowCalendar, mode),
+                    _ => s.Widgets.ShowTodo = ApplyToggle(s.Widgets.ShowTodo, mode)
+                };
+                if (next && !s.Widgets.ShowWidgets)
+                {
+                    s.Widgets.ShowWidgets = true;
+                }
+            });
+            return new CommandExecutionResult([new CommandOutputLine($"{sub} -> {StateWord(next)}", CommandOutputSeverity.Success)]);
+        }
+
+        return new CommandExecutionResult([new CommandOutputLine("usage: widgets [status|on|off|toggle|clock|calendar|todo]", CommandOutputSeverity.Warning)]);
+
+        static bool ApplyToggle(bool current, string mode) => mode switch
+        {
+            "on" => true,
+            "off" => false,
+            _ => !current
+        };
+
+        static string StateWord(bool value) => value ? "on" : "off";
+    }
+
+    private static CommandExecutionResult HandleSimplePowerCommand(
+        ParsedCommand cmd,
+        ICommandEnvironment env,
+        SystemPowerAction action,
+        string usageName,
+        bool closeTerminal,
+        bool quitApplication)
+    {
+        if (cmd.Args.Count > 0)
+        {
+            return new CommandExecutionResult([new CommandOutputLine($"usage: {usageName}", CommandOutputSeverity.Warning)]);
+        }
+
+        if (env.Shell.TryExecutePowerAction(action, 0, out var msg, out var err))
+        {
+            return new CommandExecutionResult(
+                [new CommandOutputLine(msg, CommandOutputSeverity.Success)],
+                CloseTerminal: closeTerminal,
+                QuitApplication: quitApplication);
+        }
+
+        return new CommandExecutionResult([new CommandOutputLine(err, CommandOutputSeverity.Error)]);
+    }
+
+    private static CommandExecutionResult HandleTimedPowerCommand(
+        ParsedCommand cmd,
+        ICommandEnvironment env,
+        SystemPowerAction action,
+        string verbName)
+    {
+        var effectiveAction = action;
+        int delaySeconds = 0;
+
+        if (cmd.Args.Count > 1)
+        {
+            return new CommandExecutionResult([new CommandOutputLine($"usage: {verbName} [seconds|now|cancel]", CommandOutputSeverity.Warning)]);
+        }
+
+        if (cmd.Args.Count == 1)
+        {
+            var arg = cmd.Args[0].Trim().ToLowerInvariant();
+            if (arg is "cancel" or "abort" or "/a" or "-a")
+            {
+                effectiveAction = SystemPowerAction.CancelShutdown;
+            }
+            else if (arg == "now")
+            {
+                delaySeconds = 0;
+            }
+            else if (int.TryParse(arg, NumberStyles.Integer, CultureInfo.InvariantCulture, out int secs) &&
+                     secs >= 0 && secs <= 315_360_000)
+            {
+                delaySeconds = secs;
+            }
+            else
+            {
+                return new CommandExecutionResult([new CommandOutputLine($"usage: {verbName} [seconds|now|cancel]", CommandOutputSeverity.Warning)]);
+            }
+        }
+
+        if (env.Shell.TryExecutePowerAction(effectiveAction, delaySeconds, out var msg, out var err))
+        {
+            bool quitNow = effectiveAction != SystemPowerAction.CancelShutdown && delaySeconds == 0;
+            return new CommandExecutionResult(
+                [new CommandOutputLine(msg, CommandOutputSeverity.Success)],
+                QuitApplication: quitNow);
+        }
+
+        return new CommandExecutionResult([new CommandOutputLine(err, CommandOutputSeverity.Error)]);
+    }
+
+    private static IReadOnlyList<string> CompletePowerArg(IReadOnlyList<string> args)
+    {
+        if (args.Count > 1) return [];
+        var p = args.FirstOrDefault() ?? string.Empty;
+        return PowerSubcommands.Where(s => s.StartsWith(p, StringComparison.OrdinalIgnoreCase)).ToArray();
     }
 
     private static string ExtractAfterSubcommand(string remainder, string sub)

@@ -316,6 +316,18 @@ internal static partial class NativeMethods
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool UnregisterPowerSettingNotification(IntPtr Handle);
 
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool LockWorkStation();
+
+    [DllImport("powrprof.dll")]
+    [return: MarshalAs(UnmanagedType.U1)]
+    public static extern bool IsPwrSuspendAllowed();
+
+    [DllImport("powrprof.dll")]
+    [return: MarshalAs(UnmanagedType.U1)]
+    public static extern bool IsPwrHibernateAllowed();
+
     [DllImport("oleacc.dll")]
     public static extern int AccessibleObjectFromPoint(
         POINT ptScreen,

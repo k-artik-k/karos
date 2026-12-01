@@ -13,6 +13,7 @@ public class CommandRegistryTests
         public List<string> OpenedExplorerDirs { get; } = [];
         public List<string> OpenedTargets { get; } = [];
         public List<string> LaunchedApps { get; } = [];
+        public List<(SystemPowerAction Action, int DelaySeconds)> ExecutedPowerActions { get; } = [];
         public int CalculatorLaunchCount { get; private set; }
 
         public IReadOnlyList<InstalledAppEntry> InstalledApps { get; } =
@@ -27,6 +28,14 @@ public class CommandRegistryTests
         public void OpenFileOrFolder(string path) => OpenedTargets.Add(path);
         public void OpenCalculator() => CalculatorLaunchCount++;
         public IReadOnlyList<InstalledAppEntry> GetInstalledApps() => InstalledApps;
+
+        public bool TryExecutePowerAction(SystemPowerAction action, int delaySeconds, out string message, out string errorMessage)
+        {
+            ExecutedPowerActions.Add((action, delaySeconds));
+            message = $"ok:{action}:{delaySeconds}";
+            errorMessage = string.Empty;
+            return true;
+        }
 
         public bool TryLaunchApp(string queryOrTarget, out string launchedName, out string errorMessage)
         {
@@ -298,6 +307,116 @@ public class CommandRegistryTests
             Assert.Contains(reg.Execute("coffee", env).Lines, l => l.Text.Contains("200 OK"));
             Assert.Contains(reg.Execute("42", env).Lines, l => l.Severity == CommandOutputSeverity.Info);
             Assert.Contains(reg.Execute("sudo rm -rf", env).Lines, l => l.Severity == CommandOutputSeverity.Warning);
+        }
+        finally
+        {
+            Directory.Delete(root, true);
+        }
+    }
+
+    [Fact]
+    public void BuiltInCommands_PowerCommandsDispatchCleanlyAndSupportDelayAndCancel()
+    {
+        var root = CreateTempRoot();
+        try
+        {
+            var reg = BuiltInCommands.CreateDefaultRegistry();
+            using var env = new TestEnv(root);
+
+            var lockRes = reg.Execute("lock", env);
+            Assert.True(lockRes.CloseTerminal);
+            Assert.False(lockRes.QuitApplication);
+
+            var sleepRes = reg.Execute("sleep", env);
+            Assert.True(sleepRes.CloseTerminal);
+            Assert.False(sleepRes.QuitApplication);
+
+            reg.Execute("suspend", env);
+
+            var hibRes = reg.Execute("hibernate", env);
+            Assert.True(hibRes.CloseTerminal);
+
+            var sdNow = reg.Execute("shutdown", env);
+            Assert.True(sdNow.QuitApplication);
+
+            var sdDelay = reg.Execute("shutdown 45", env);
+            Assert.False(sdDelay.QuitApplication);
+
+            var sdCancel = reg.Execute("shutdown cancel", env);
+            Assert.False(sdCancel.QuitApplication);
+
+            var rsNow = reg.Execute("restart", env);
+            Assert.True(rsNow.QuitApplication);
+
+            var rsDelay = reg.Execute("reboot 10", env);
+            Assert.False(rsDelay.QuitApplication);
+
+            var signoutRes = reg.Execute("signout", env);
+            Assert.True(signoutRes.QuitApplication);
+
+            var badDelay = reg.Execute("shutdown -5", env);
+            Assert.Contains(badDelay.Lines, l => l.Severity == CommandOutputSeverity.Warning);
+
+            var badSleepArg = reg.Execute("sleep now", env);
+            Assert.Contains(badSleepArg.Lines, l => l.Severity == CommandOutputSeverity.Warning);
+
+            Assert.Equal(
+                [
+                    (SystemPowerAction.Lock, 0),
+                    (SystemPowerAction.Sleep, 0),
+                    (SystemPowerAction.Sleep, 0),
+                    (SystemPowerAction.Hibernate, 0),
+                    (SystemPowerAction.Shutdown, 0),
+                    (SystemPowerAction.Shutdown, 45),
+                    (SystemPowerAction.CancelShutdown, 0),
+                    (SystemPowerAction.Restart, 0),
+                    (SystemPowerAction.Restart, 10),
+                    (SystemPowerAction.SignOut, 0)
+                ],
+                env.FakeShell.ExecutedPowerActions);
+
+            Assert.Contains("shutdown cancel", reg.GetSuggestions("shutdown c", env));
+        }
+        finally
+        {
+            Directory.Delete(root, true);
+        }
+    }
+
+    [Fact]
+    public void BuiltInCommands_WidgetsCommandTogglesMasterAndIndividualWidgets()
+    {
+        var root = CreateTempRoot();
+        try
+        {
+            var reg = BuiltInCommands.CreateDefaultRegistry();
+            using var env = new TestEnv(root);
+
+            Assert.True(env.Settings.Widgets.ShowWidgets);
+            Assert.True(env.Settings.Widgets.ShowClock);
+            Assert.True(env.Settings.Widgets.ShowCalendar);
+            Assert.True(env.Settings.Widgets.ShowTodo);
+
+            reg.Execute("widgets off", env);
+            Assert.False(env.Settings.Widgets.ShowWidgets);
+
+            reg.Execute("widgets toggle", env);
+            Assert.True(env.Settings.Widgets.ShowWidgets);
+
+            reg.Execute("widgets clock off", env);
+            reg.Execute("widgets calendar off", env);
+            reg.Execute("widgets todo off", env);
+            Assert.False(env.Settings.Widgets.ShowClock);
+            Assert.False(env.Settings.Widgets.ShowCalendar);
+            Assert.False(env.Settings.Widgets.ShowTodo);
+
+            reg.Execute("widgets off", env);
+            reg.Execute("widgets todo on", env);
+            Assert.True(env.Settings.Widgets.ShowWidgets);
+            Assert.True(env.Settings.Widgets.ShowTodo);
+
+            var status = reg.Execute("widgets", env);
+            Assert.Contains(status.Lines, l => l.Text.Contains("clock=off") && l.Text.Contains("todo=on"));
         }
         finally
         {
